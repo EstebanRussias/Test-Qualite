@@ -1,3 +1,5 @@
+import { Entity, Column, PrimaryGeneratedColumn, CreateDateColumn } from 'typeorm';
+
 export enum OrderStatus {
     PENDING = 'PENDING',
     CONFIRMED = 'CONFIRMED',
@@ -6,32 +8,61 @@ export enum OrderStatus {
     CANCELLED = 'CANCELLED'
 }
 
+@Entity()
 export class Order {
+    @PrimaryGeneratedColumn()
     public id: number;
 
+    @Column('simple-array')
     public productIds: number[];
 
+    @Column({ type: 'float' })
     public totalPrice: number;
 
+    @CreateDateColumn()
     public createdAt: Date;
 
+    @Column({
+        type: 'varchar',
+        length: 50,
+        default: OrderStatus.PENDING
+    })
     public status: OrderStatus;
 
-    constructor(productsIds: number[], totalPrice: number) {
+    constructor({
+        productIds,
+        totalPrice
+    }: {
+        productIds: number[];
+        totalPrice: number;
+    }) {
 
-        if (productsIds.length < 1 || productsIds.length > 5) {
-            throw new Error('An order must contain between 1 and 5 products.');
-        }
+        this.validateProductIds(productIds);
+        this.validateTotalPrice(totalPrice);
 
-        if (totalPrice < 2 || totalPrice > 500) {
-            throw new Error('Total price must be between 2 and 500.');
-        }
-
-        this.createdAt = new Date();
-        this.status = OrderStatus.PENDING;
-
+        this.productIds = productIds;
         this.totalPrice = totalPrice;
-        this.productIds = productsIds;
+        this.status = OrderStatus.PENDING;
+        this.createdAt = new Date();
+    } 
+
+    private validateProductIds(productIds: number[]) {
+        if (productIds.length < 1) {
+            throw new Error("Une commande doit contenir au moins 1 produit");
+        }
+
+        if (productIds.length > 5) {
+            throw new Error("Une commande ne peut contenir plus de 5 produits");
+        }
     }
 
+    private validateTotalPrice(totalPrice: number) {
+        if (totalPrice < 2) {
+            throw new Error("Le prix total doit être supérieur ou égal à 2€");
+        }
+
+        if (totalPrice > 500) {
+            throw new Error("Le prix total doit être inférieur ou égal à 500€");
+        }
+    }
 }

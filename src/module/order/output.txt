@@ -1,0 +1,180 @@
+
+======================================================================================
+
+Contenu du fichier : createOrderUseCase.ts
+
+======================================================================================
+import { Order } from './Order';
+import { OrderRepository } from './orderRepository';
+
+export class CreateOrderUseCase {
+    constructor(private orderRepository: OrderRepository) {}
+
+    async execute(productIds: number[], totalPrice: number): Promise<Order> {
+        const order = new Order(productIds, totalPrice);
+
+        const orderSaved = await this.orderRepository.save(order);
+
+        return orderSaved;
+    }
+}
+======================================================================================
+
+Contenu du fichier : Order.ts
+
+======================================================================================
+export enum OrderStatus {
+    PENDING = 'PENDING',
+    CONFIRMED = 'CONFIRMED',
+    SHIPPED = 'SHIPPED',
+    DELIVERED = 'DELIVERED',
+    CANCELLED = 'CANCELLED'
+}
+
+export class Order {
+    public id: number;
+
+    public productIds: number[];
+
+    public totalPrice: number;
+
+    public createdAt: Date;
+
+    public status: OrderStatus;
+
+    constructor(productsIds: number[], totalPrice: number) {
+
+        if (productsIds.length < 1 || productsIds.length > 5) {
+            throw new Error('An order must contain between 1 and 5 products.');
+        }
+
+        if (totalPrice < 2 || totalPrice > 500) {
+            throw new Error('Total price must be between 2 and 500.');
+        }
+
+        this.createdAt = new Date();
+        this.status = OrderStatus.PENDING;
+
+        this.totalPrice = totalPrice;
+        this.productIds = productsIds;
+    }
+
+}
+
+======================================================================================
+
+Contenu du fichier : orderRepository.ts
+
+======================================================================================
+import AppDataSource from '../../config/db.config';
+import { Order } from './Order';
+
+export class OrderRepository {
+    async save(order: Order): Promise<void> {
+        const typeOrmRepository = AppDataSource.getRepository<Order>(Order);
+        await typeOrmRepository.save(order);
+    }
+}
+======================================================================================
+
+Contenu du fichier : test\createOrderUseCase.spec.ts
+
+======================================================================================
+import { describe, expect, test } from '@jest/globals';
+import { CreateOrderUseCase } from '../createOrderUseCase';
+import { CreateOrderRepository } from '../createOrderRepository';
+import { Order } from '../Order';
+
+class CreateOrderDummyRepository implements CreateOrderRepository {
+    async save(order: Order): Promise<void> {
+        // Ne fait rien, c'est un dummy
+    }
+}
+
+class CreateOrderMockFailRepository implements CreateOrderRepository {
+    async save(order: Order): Promise<void> {
+        throw new Error('fail gtredeapkdzepnip ');
+    }
+}
+
+describe('US-1 : Créer un ordre', () => {
+    test('Scénario 1 : création réussie', async () => {
+        // Étant donné qu'il n'y a pas de produit enregistré
+        const createOrderRepository = new CreateOrderDummyRepository();
+        const createOrderUseCase = new CreateOrderUseCase(createOrderRepository);
+
+        await expect(
+            createOrderUseCase.execute({
+                productIds: [40, 45],
+                totalPrice: 300
+            })
+            // Alors le produit doit être créé
+        ).resolves.not.toThrow();
+    });
+
+    test('Scénario 2 : echec, prix est sup 500', async () => {
+        //Étant donné qu'il n'y a pas de produit enregistré
+        const createOrderRepository = new CreateOrderDummyRepository();
+        const createOrderUseCase = new CreateOrderUseCase(createOrderRepository);
+
+        await expect(
+            createOrderUseCase.execute({
+                productIds: [40, 45],
+                totalPrice: 10000
+            })
+            // Alors une erreur doit être envoyée "Total price must be between 2 and 500."
+        ).rejects.toThrow('Total price must be between 2 and 500.');
+    });
+
+    test('Scénario 3 : echec, prix négatif', async () => {
+        //Étant donné qu'il n'y a pas de produit enregistré
+        const createOrderRepository = new CreateOrderDummyRepository();
+        const createOrderUseCase = new CreateOrderUseCase(createOrderRepository);
+
+        await expect(
+            // Quand je créé un produit avec en prix -10
+            createOrderUseCase.execute({
+                productIds: [40, 45],
+                totalPrice: -10
+            })
+            // Alors une erreur doit être envoyée "Total price must be between 2 and 500."
+        ).rejects.toThrow('Total price must be between 2 and 500.');
+    });
+
+    test('Scénario 4 : création échouée, prix supérieur à 10000', async () => {
+        //Étant donné qu'il n'y a pas de produit enregistré
+        const createProductRepository = new CreateProductDummyRepository();
+        const createProductUseCase = new CreateProductUseCase(createProductRepository);
+
+        await expect(
+            // Quand je créé un produit avec en prix 11000
+            createProductUseCase.execute({
+                title: 'switch 2',
+                description: 'nouvelle console',
+                price: 11000
+            })
+            // Alors une erreur doit être envoyée "le prix doit être inférieur à 10000»
+        ).rejects.toThrow('le prix doit être inférieur à 10000');
+    });
+
+    //    - Exemple 5/ Scénario 5 : création échouée, échec de sauvegarde non prévue
+    //       - Étant donné qu'il n'y a pas de produit enregistré
+    //       - Quand je créé un produit, si la sauvegarde échoue
+    //       - Alors une erreur doit être envoyée «erreur lors de la création du produit»
+
+    test('Scénario 5 : création échouée, échec de sauvegarde non prévue', async () => {
+        //Étant donné qu'il n'y a pas de produit enregistré
+        const createProductRepository = new CreateProductMockFailRepository();
+        const createProductUseCase = new CreateProductUseCase(createProductRepository);
+
+        await expect(
+            // Quand je créé un produit
+            createProductUseCase.execute({
+                title: 'switch 2',
+                description: 'nouvelle console',
+                price: 500
+            })
+            // Alors une erreur doit être envoyée «erreur lors de la création du produit»
+        ).rejects.toThrow('erreur lors de la création du produit');
+    });
+});

@@ -8,17 +8,12 @@ export enum OrderStatus {
 
 export class Order {
     public id: number;
-
     public productIds: number[];
-
     public totalPrice: number;
-
     public createdAt: Date;
-
     public status: OrderStatus;
 
     constructor(productsIds: number[], totalPrice: number) {
-
         if (productsIds.length < 1 || productsIds.length > 5) {
             throw new Error('An order must contain between 1 and 5 products.');
         }
@@ -33,5 +28,4 @@ export class Order {
         this.totalPrice = totalPrice;
         this.productIds = productsIds;
     }
-
 }

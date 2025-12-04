@@ -1,6 +1,8 @@
 import express, { Request, Response } from 'express';
 const cors = require('cors');
 const createProductController = require('../module/product/createProduct/createProductController');
+const createOrderController = require('../module/order/createOrderUseCase');
+
 
 export function buildApp() {
     const app = express();
@@ -12,6 +14,7 @@ export function buildApp() {
     });
 
     app.use('/api', createProductController);
+    app.use('/order', createOrderController)
 
     return app;
 }

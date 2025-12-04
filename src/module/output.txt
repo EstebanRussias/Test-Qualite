@@ -1,0 +1,892 @@
+
+
+Contenu du fichier : order\createOrderUseCase.ts
+
+======================================================================================
+import { Order } from './Order';
+import { OrderRepository } from './orderRepository';
+
+interface CreateOrderDTO {
+    productIds: number[];
+    totalPrice: number;
+}
+
+export class CreateOrderUseCase {
+    constructor(private orderRepository: OrderRepository) {}
+
+    async execute(data: CreateOrderDTO): Promise<Order> {
+        const { productIds, totalPrice } = data;
+
+        const order = new Order(productIds, totalPrice);
+
+        try {
+            const orderSaved = await this.orderRepository.save(order);
+            return orderSaved;
+        } catch (error) {
+            throw new Error('Erreur lors de la création de la commande');
+        }
+    }
+}
+
+======================================================================================
+
+Contenu du fichier : order\Order.ts
+
+======================================================================================
+export enum OrderStatus {
+    PENDING = 'PENDING',
+    CONFIRMED = 'CONFIRMED',
+    SHIPPED = 'SHIPPED',
+    DELIVERED = 'DELIVERED',
+    CANCELLED = 'CANCELLED'
+}
+
+export class Order {
+    public id: number;
+
+    public productIds: number[];
+
+    public totalPrice: number;
+
+    public createdAt: Date;
+
+    public status: OrderStatus;
+
+    constructor(productsIds: number[], totalPrice: number) {
+
+        if (productsIds.length < 1 || productsIds.length > 5) {
+            throw new Error('An order must contain between 1 and 5 products.');
+        }
+
+        if (totalPrice < 2 || totalPrice > 500) {
+            throw new Error('Total price must be between 2 and 500.');
+        }
+
+        this.createdAt = new Date();
+        this.status = OrderStatus.PENDING;
+
+        this.totalPrice = totalPrice;
+        this.productIds = productsIds;
+    }
+
+}
+
+======================================================================================
+
+Contenu du fichier : order\orderRepository.ts
+
+======================================================================================
+import AppDataSource from '../../config/db.config';
+import { Order } from './Order';
+
+export class OrderRepository {
+    async save(order: Order): Promise<Order> {
+        const typeOrmRepository = AppDataSource.getRepository<Order>(Order);
+        const savedOrder = await typeOrmRepository.save(order);
+        return savedOrder;
+    }
+}
+
+======================================================================================
+
+Contenu du fichier : order\test\createOrder.e2e.spec.ts
+
+======================================================================================
+import { describe, expect, test, beforeAll, afterAll } from '@jest/globals';
+import { PostgreSqlContainer, StartedPostgreSqlContainer } from '@testcontainers/postgresql';
+import { DataSource } from 'typeorm';
+import { Order } from '../Order';
+import { buildApp } from '../../../config/app';
+import request from 'supertest';
+import { Express } from 'express';
+
+describe('US-1 : Créer une commande - E2E', () => {
+    let container: StartedPostgreSqlContainer;
+    let dataSource: DataSource;
+    let app: Express;
+
+    beforeAll(async () => {
+        container = await new PostgreSqlContainer('postgres:16').withExposedPorts(5432).start();
+
+        dataSource = new DataSource({
+            type: 'postgres',
+            host: container.getHost(),
+            port: container.getPort(),
+            username: container.getUsername(),
+            password: container.getPassword(),
+            database: container.getDatabase(),
+            logging: false,
+            entities: [Order],
+            synchronize: true,
+            entitySkipConstructor: true
+        });
+
+        await dataSource.initialize();
+
+        const AppDataSource = require('../../../config/db.config').default;
+        app = buildApp();
+        Object.assign(AppDataSource, dataSource);
+
+    });
+
+    afterAll(async () => {
+        if (dataSource?.isInitialized) await dataSource.destroy();
+        if (container) await container.stop();
+    });
+
+    // -------------------------------------------------------------------
+
+    test('Scénario 1 : création réussie', async () => {
+        await dataSource.getRepository(Order).clear();
+
+        const response = await request(app)
+            .post('/api/order')
+            .send({
+                productIds: [40, 45],
+                totalPrice: 300
+            })
+            .set('Content-Type', 'application/json');
+
+        expect(response.status).toBe(201);
+
+        const orders = await dataSource.getRepository(Order).find();
+        expect(orders).toHaveLength(1);
+        expect(orders[].productIds).toEqual([40, 45]);
+        expect(orders[].totalPrice).toBe(300);
+        expect(orders[].status).toBe('PENDING');
+    });
+
+    // -------------------------------------------------------------------
+
+    test('Scénario 2 : échec - totalPrice supérieur à 500', async () => {
+        await dataSource.getRepository(Order).clear();
+
+        const response = await request(app)
+            .post('/api/order')
+            .send({
+                productIds: [1, 2],
+                totalPrice: 1000
+            })
+            .set('Content-Type', 'application/json');
+
+        expect(response.status).toBe(400);
+        expect(response.body.message).toBe('Total price must be between 2 and 500.');
+
+        const orders = await dataSource.getRepository(Order).find();
+        expect(orders).toHaveLength();
+    });
+
+    // -------------------------------------------------------------------
+
+    test('Scénario 3 : échec - totalPrice négatif', async () => {
+        await dataSource.getRepository(Order).clear();
+
+        const response = await request(app)
+            .post('/api/order')
+            .send({
+                productIds: [50, 60],
+                totalPrice: -10
+            })
+            .set('Content-Type', 'application/json');
+
+        expect(response.status).toBe(400);
+        expect(response.body.message).toBe('Total price must be between 2 and 500.');
+
+        const orders = await dataSource.getRepository(Order).find();
+        expect(orders).toHaveLength();
+    });
+
+    // -------------------------------------------------------------------
+
+    test('Scénario 4 : échec - trop de produits (> 5)', async () => {
+        await dataSource.getRepository(Order).clear();
+
+        const response = await request(app)
+            .post('/api/order')
+            .send({
+                productIds: [1, 2, 3, 4, 5, 6],
+                totalPrice: 200
+            })
+            .set('Content-Type', 'application/json');
+
+        expect(response.status).toBe(400);
+        expect(response.body.message).toBe('An order must contain between 1 and 5 products.');
+
+        const orders = await dataSource.getRepository(Order).find();
+        expect(orders).toHaveLength();
+    });
+});
+
+======================================================================================
+
+Contenu du fichier : order\test\createOrderUseCase.spec.ts
+
+======================================================================================
+import { describe, expect, test } from '@jest/globals';
+import { CreateOrderUseCase } from '../createOrderUseCase';
+import { Order } from '../Order';
+import { OrderRepository } from '../orderRepository';
+
+class CreateOrderDummyRepository implements OrderRepository {
+    async save(order: Order): Promise<Order> {
+        return order;
+    }
+}
+
+class CreateOrderMockFailRepository implements OrderRepository {
+    async save(order: Order): Promise<Order> {
+        throw new Error('database error');
+    }
+}
+
+describe('US-1 : Créer un ordre', () => {
+    
+    test('Scénario 1 : création réussie', async () => {
+        const repo = new CreateOrderDummyRepository();
+        const useCase = new CreateOrderUseCase(repo);
+
+        await expect(
+            useCase.execute({
+                productIds: [40, 45],
+                totalPrice: 300
+            })
+        ).resolves.not.toThrow();
+    });
+
+    test('Scénario 2 : échec, prix supérieur à 500', async () => {
+        const repo = new CreateOrderDummyRepository();
+        const useCase = new CreateOrderUseCase(repo);
+
+        await expect(
+            useCase.execute({
+                productIds: [40, 45],
+                totalPrice: 10000
+            })
+        ).rejects.toThrow('Total price must be between 2 and 500.');
+    });
+
+    test('Scénario 3 : échec, prix négatif', async () => {
+        const repo = new CreateOrderDummyRepository();
+        const useCase = new CreateOrderUseCase(repo);
+
+        await expect(
+            useCase.execute({
+                productIds: [40, 45],
+                totalPrice: -10
+            })
+        ).rejects.toThrow('Total price must be between 2 and 500.');
+    });
+
+    test('Scénario 4 : échec de sauvegarde non prévue', async () => {
+        const repo = new CreateOrderMockFailRepository();
+        const useCase = new CreateOrderUseCase(repo);
+
+        await expect(
+            useCase.execute({
+                productIds: [10, 20],
+                totalPrice: 200
+            })
+        ).rejects.toThrow('Erreur lors de la création de la commande');
+    });
+
+});
+
+======================================================================================
+
+Contenu du fichier : product\createProduct\createProductController.ts
+
+======================================================================================
+import { CreateProductTypeOrmRepository } from './createProductTypeOrmRepository';
+
+const express = require('express');
+const router = express.Router();
+import { Request, Response } from 'express';
+import { CreateProductUseCase } from './createProductUseCase';
+
+router.post('/product', async (request: Request, response: Response) => {
+    const { title, description, price } = request.body;
+
+    const createProductTypeOrmRepository = new CreateProductTypeOrmRepository();
+    const createProductUseCase = new CreateProductUseCase(createProductTypeOrmRepository);
+
+    try {
+        await createProductUseCase.execute({ title, description, price });
+    } catch (error) {
+        if (error instanceof Error) {
+            return response.status(400).json({ message: error.message });
+        }
+
+        return response.status(500).json({ message: 'Internal server error' });
+    }
+
+    return response.status(201).json();
+});
+
+module.exports = router;
+
+======================================================================================
+
+Contenu du fichier : product\createProduct\createProductRepository.ts
+
+======================================================================================
+import { Product } from '../Product';
+
+export interface CreateProductRepository {
+    save(product: Product): Promise<void>;
+}
+
+======================================================================================
+
+Contenu du fichier : product\createProduct\createProductTypeOrmRepository.ts
+
+======================================================================================
+import { CreateProductRepository } from './createProductRepository';
+import AppDataSource from '../../../config/db.config';
+import { Product } from '../Product';
+
+export class CreateProductTypeOrmRepository implements CreateProductRepository {
+    async save(product: Product): Promise<void> {
+        const typeOrmRepository = AppDataSource.getRepository<Product>(Product);
+        await typeOrmRepository.save(product);
+    }
+}
+
+======================================================================================
+
+Contenu du fichier : product\createProduct\createProductUseCase.ts
+
+======================================================================================
+import { CreateProductRepository } from './createProductRepository';
+import { Product } from '../Product';
+
+export class CreateProductUseCase {
+    private productRepository: CreateProductRepository;
+
+    constructor(productRepository: CreateProductRepository) {
+        this.productRepository = productRepository;
+    }
+
+    async execute({
+        title,
+        description,
+        price
+    }: {
+        title: string;
+        description: string;
+        price: number;
+    }): Promise<void> {
+        const product = new Product({ title, description, price });
+
+        try {
+            await this.productRepository.save(product);
+        } catch (error) {
+            throw new Error('erreur lors de la création du produit');
+        }
+    }
+}
+
+======================================================================================
+
+Contenu du fichier : product\createProduct\test\createProduct.e2e.spec.ts
+
+======================================================================================
+import { describe, expect, test, beforeAll, afterAll } from '@jest/globals';
+import { PostgreSqlContainer, StartedPostgreSqlContainer } from '@testcontainers/postgresql';
+import { DataSource } from 'typeorm';
+import { Product } from '../../Product';
+import { buildApp } from '../../../../config/app';
+import request from 'supertest';
+import { Express } from 'express';
+
+describe('US-1 : Créer un produit - E2E', () => {
+    let container: StartedPostgreSqlContainer;
+    let dataSource: DataSource;
+    let app: Express;
+
+    beforeAll(async () => {
+        container = await new PostgreSqlContainer('postgres:16').withExposedPorts(5432).start();
+
+        dataSource = new DataSource({
+            type: 'postgres',
+            host: container.getHost(),
+            port: container.getPort(),
+            username: container.getUsername(),
+            password: container.getPassword(),
+            database: container.getDatabase(),
+            logging: false,
+            entities: [Product],
+            synchronize: true,
+            entitySkipConstructor: true
+        });
+
+        await dataSource.initialize();
+
+        const AppDataSource = require('../../../../config/db.config').default;
+
+        app = buildApp();
+
+        Object.assign(AppDataSource, dataSource);
+    });
+
+    afterAll(async () => {
+        if (dataSource?.isInitialized) {
+            await dataSource.destroy();
+        }
+        if (container) {
+            await container.stop();
+        }
+    });
+
+    test('Scénario 1: création réussie', async () => {
+        // Étant donné qu'il n'y a pas de produit enregistré
+        await dataSource.getRepository(Product).clear();
+
+        // Quand je créé un produit avec en titre «switch 2», description «nouvelle console» et un prix à 500
+        const response = await request(app)
+            .post('/api/product')
+            .send({
+                title: 'switch 2',
+                description: 'nouvelle console',
+                price: 500
+            })
+            .set('Content-Type', 'application/json');
+
+        // Alors le produit doit être créé
+        expect(response.status).toBe(201);
+        const products = await dataSource.getRepository(Product).find();
+        expect(products).toHaveLength(1);
+        expect(products[].title).toBe('switch 2');
+        expect(products[].description).toBe('nouvelle console');
+        expect(products[].price).toBe(500);
+    });
+
+    test('Scénario 2: création échouée - titre trop court', async () => {
+        // Étant donné qu'il n'y a pas de produit enregistré
+        await dataSource.getRepository(Product).clear();
+
+        // Quand je créé un produit avec en titre «sw»
+        const response = await request(app)
+            .post('/api/product')
+            .send({
+                title: 'sw',
+                description: 'nouvelle console',
+                price: 500
+            })
+            .set('Content-Type', 'application/json');
+
+        // Alors une erreur doit être envoyée "titre trop court"
+        expect(response.status).toBe(400);
+        expect(response.body.message).toBe('titre trop court');
+
+        const products = await dataSource.getRepository(Product).find();
+        expect(products).toHaveLength();
+    });
+
+    test('Scénario 3 : création échouée, prix négatif', async () => {
+        // Étant donné qu'il n'y a pas de produit enregistré
+        await dataSource.getRepository(Product).clear();
+
+        // Quand je créé un produit avec en prix -10
+        const response = await request(app)
+            .post('/api/product')
+            .send({
+                title: 'switch',
+                description: 'nouvelle console',
+                price: -10
+            })
+            .set('Content-Type', 'application/json');
+
+        // Alors une erreur doit être envoyée «le prix doit être supérieur à 0»
+        expect(response.status).toBe(400);
+        expect(response.body.message).toBe('le prix doit être supérieur à ');
+        const products = await dataSource.getRepository(Product).find();
+        expect(products).toHaveLength();
+    });
+
+    test('Scénario 4: création échouée, prix supérieur à 10000', async () => {
+        // Étant donné qu'il n'y a pas de produit enregistré
+        await dataSource.getRepository(Product).clear();
+
+        // Quand je créé un produit avec en prix 11000
+        const response = await request(app)
+            .post('/api/product')
+            .send({
+                title: 'switch',
+                description: 'nouvelle console',
+                price: 11000
+            })
+            .set('Content-Type', 'application/json');
+
+        // Alors une erreur doit être envoyée «le prix doit être inférieur à 10000»
+        expect(response.status).toBe(400);
+        expect(response.body.message).toBe('le prix doit être inférieur à 10000');
+
+        // Vérification qu'aucun produit n'a été créé
+        const products = await dataSource.getRepository(Product).find();
+        expect(products).toHaveLength();
+    });
+});
+
+======================================================================================
+
+Contenu du fichier : product\createProduct\test\createProductUseCase.spec.ts
+
+======================================================================================
+import { describe, expect, test } from '@jest/globals';
+import { CreateProductUseCase } from '../createProductUseCase';
+import { CreateProductRepository } from '../createProductRepository';
+import { Product } from '../../Product';
+
+class CreateProductDummyRepository implements CreateProductRepository {
+    async save(product: Product): Promise<void> {
+        // Ne fait rien, c'est un dummy
+    }
+}
+
+class CreateProductMockFailRepository implements CreateProductRepository {
+    async save(product: Product): Promise<void> {
+        throw new Error('fail gtredeapkdzepnip ');
+    }
+}
+
+describe('US-1 : Créer un produit', () => {
+    test('Scénario 1 : création réussie', async () => {
+        // Étant donné qu'il n'y a pas de produit enregistré
+        const createProductRepository = new CreateProductDummyRepository();
+        const createProductUseCase = new CreateProductUseCase(createProductRepository);
+
+        await expect(
+            // Quand je créé un produit avec en titre «switch 2», description «nouvelle console» et un prix à 500
+            createProductUseCase.execute({
+                title: 'switch 2',
+                description: 'nouvelle console',
+                price: 500
+            })
+            // Alors le produit doit être créé
+        ).resolves.not.toThrow();
+    });
+
+    test('Scénario 2 : echec, titre trop court', async () => {
+        //Étant donné qu'il n'y a pas de produit enregistré
+        const createProductRepository = new CreateProductDummyRepository();
+        const createProductUseCase = new CreateProductUseCase(createProductRepository);
+
+        await expect(
+            // Quand je créé un produit avec en titre «sw»
+            createProductUseCase.execute({
+                title: 'sw',
+                description: 'nouvelle console',
+                price: 500
+            })
+            // Alors une erreur doit être envoyée "titre trop court»
+        ).rejects.toThrow('titre trop court');
+    });
+
+    test('Scénario 3 : echec, prix négatif', async () => {
+        //Étant donné qu'il n'y a pas de produit enregistré
+        const createProductRepository = new CreateProductDummyRepository();
+        const createProductUseCase = new CreateProductUseCase(createProductRepository);
+
+        await expect(
+            // Quand je créé un produit avec en prix -10
+            createProductUseCase.execute({
+                title: 'switch 2',
+                description: 'nouvelle console',
+                price: -10
+            })
+            // Alors une erreur doit être envoyée "le prix doit être supérieur à 0»
+        ).rejects.toThrow('le prix doit être supérieur à ');
+    });
+
+    test('Scénario 4 : création échouée, prix supérieur à 10000', async () => {
+        //Étant donné qu'il n'y a pas de produit enregistré
+        const createProductRepository = new CreateProductDummyRepository();
+        const createProductUseCase = new CreateProductUseCase(createProductRepository);
+
+        await expect(
+            // Quand je créé un produit avec en prix 11000
+            createProductUseCase.execute({
+                title: 'switch 2',
+                description: 'nouvelle console',
+                price: 11000
+            })
+            // Alors une erreur doit être envoyée "le prix doit être inférieur à 10000»
+        ).rejects.toThrow('le prix doit être inférieur à 10000');
+    });
+
+    //    - Exemple 5/ Scénario 5 : création échouée, échec de sauvegarde non prévue
+    //       - Étant donné qu'il n'y a pas de produit enregistré
+    //       - Quand je créé un produit, si la sauvegarde échoue
+    //       - Alors une erreur doit être envoyée «erreur lors de la création du produit»
+
+    test('Scénario 5 : création échouée, échec de sauvegarde non prévue', async () => {
+        //Étant donné qu'il n'y a pas de produit enregistré
+        const createProductRepository = new CreateProductMockFailRepository();
+        const createProductUseCase = new CreateProductUseCase(createProductRepository);
+
+        await expect(
+            // Quand je créé un produit
+            createProductUseCase.execute({
+                title: 'switch 2',
+                description: 'nouvelle console',
+                price: 500
+            })
+            // Alors une erreur doit être envoyée «erreur lors de la création du produit»
+        ).rejects.toThrow('erreur lors de la création du produit');
+    });
+});
+
+======================================================================================
+
+Contenu du fichier : product\Product.ts
+
+======================================================================================
+import { Entity, Column, PrimaryGeneratedColumn } from 'typeorm';
+
+@Entity()
+export class Product {
+    @PrimaryGeneratedColumn()
+    public id: number;
+
+    @Column({ nullable: true, type: 'float' })
+    public price: number;
+
+    @Column({ type: 'varchar', length: 255 })
+    public title: string;
+
+    @Column({ type: 'text', nullable: true })
+    public description: string;
+
+    constructor({
+        title,
+        description,
+        price
+    }: {
+        title: string;
+        description: string;
+        price: number;
+    }) {
+        this.validatePrice(price);
+        this.validateTitle(title);
+        this.title = title;
+        this.description = description;
+        this.price = price;
+    }
+
+    update(title: string, description: string, price: number) {
+        this.validatePrice(price);
+        this.validateTitle(title);
+
+        this.title = title;
+        this.description = description;
+        this.price = price;
+    }
+
+    private validateTitle(title: string) {
+        if (title.length < 3) {
+            throw new Error('titre trop court');
+        }
+    }
+
+    private validatePrice(price: number) {
+        if (price <= ) {
+            throw new Error('le prix doit être supérieur à ');
+        }
+
+        if (price > 10000) {
+            throw new Error('le prix doit être inférieur à 10000');
+        }
+    }
+}
+
+======================================================================================
+
+Contenu du fichier : product\updateProduct\test\updateProductUseCase.spec.ts
+
+======================================================================================
+import { describe, expect, test } from '@jest/globals';
+import { UpdateProductUsecase } from '../updateProductUseCase';
+import { UpdateProductRepository } from '../updateProductRepository';
+import { Product } from '../../Product';
+
+class UpdateProductRepositoryMock implements UpdateProductRepository {
+    findOneById(id: number): Promise<Product | null> {
+        const product = new Product({
+            title: 'switch',
+            description: 'console de jeu',
+            price: 3000
+        });
+        product.id = 2;
+        return product;
+    }
+
+    save(product: Product): Promise<void> {
+        return product;
+    }
+}
+
+describe('US-1 : Modifier un produit', () => {
+    test('Scénario 1 : modification réussie', async () => {
+        //Étant donné qu’un produit existe avec l’identifiant 2
+        const updateProductRepositoryMock = new UpdateProductRepositoryMock();
+        const updateProductUseCase = new UpdateProductUsecase(updateProductRepositoryMock);
+
+        // Quand je modifie le produit avec l’identifiant 2, avec en titre "switch 3», description «nouvelle nouvelle console» et un prix à 5000e
+        const updatedProduct: Product = await updateProductUseCase.execute({
+            id: 2,
+            title: 'switch 3',
+            description: 'nouvelle nouvelle console',
+            price: 5000
+        });
+
+        // Alors le produit doit être modifié
+        expect(updatedProduct.title).toBe('switch 3');
+        expect(updatedProduct.description).toBe('nouvelle nouvelle console');
+        expect(updatedProduct.price).toBe(5000);
+    });
+
+    test('Scénario 2 : titre trop court', async () => {
+        //Étant donné qu’un produit existe avec l’identifiant 2
+        const updateProductRepositoryMock = new UpdateProductRepositoryMock();
+        const updateProductUseCase = new UpdateProductUsecase(updateProductRepositoryMock);
+
+        // Quand je modifie le produit avec l’identifiant 2 avec en titre "sw»
+        await expect(
+            updateProductUseCase.execute({
+                id: 2,
+                title: 'sw',
+                description: 'nouvelle nouvelle console',
+                price: 5000
+                // Alors une erreur doit être envoyée «titre trop courr»
+            })
+        ).rejects.toThrow('titre trop court');
+    });
+
+    test('Scénario 3 : prix inférieur à ', async () => {
+        //Étant donné qu’un produit existe avec l’identifiant 2
+        const updateProductRepositoryMock = new UpdateProductRepositoryMock();
+        const updateProductUseCase = new UpdateProductUsecase(updateProductRepositoryMock);
+
+        await expect(
+            updateProductUseCase.execute({
+                id: 2,
+                title: 'switch 3',
+                description: 'nouvelle nouvelle console',
+                price: -10
+                // Alors une erreur doit être envoyée "le prix doit être supérieur à 0»
+            })
+        ).rejects.toThrow('le prix doit être supérieur à ');
+    });
+});
+
+======================================================================================
+
+Contenu du fichier : product\updateProduct\updateProductController.ts
+
+======================================================================================
+import { UpdateProductTypeOrmRepository } from './updateProductTypeOrmRepository';
+
+const express = require('express');
+const router = express.Router();
+import { Request, Response } from 'express';
+import { UpdateProductUsecase } from './updateProductUseCase';
+
+router.post('/product/:id', async (request: Request, response: Response) => {
+    const id = parseInt(request.params.id);
+    const { title, description, price } = request.body;
+
+    const updateProductTypeOrmRepository = new UpdateProductTypeOrmRepository();
+    const updateProductUseCase = new UpdateProductUsecase(updateProductTypeOrmRepository);
+
+    try {
+        await updateProductUseCase.execute({ id, title, description, price });
+    } catch (error) {
+        if (error instanceof Error) {
+            return response.status(400).json({ message: error.message });
+        }
+
+        return response.status(500).json({ message: 'Internal server error' });
+    }
+
+    return response.status(201).json();
+});
+
+module.exports = router;
+
+======================================================================================
+
+Contenu du fichier : product\updateProduct\updateProductRepository.ts
+
+======================================================================================
+import { Product } from '../Product';
+
+export interface UpdateProductRepository {
+    findOneById(id: number): Promise<Product | null>;
+    save(product: Product): Promise<void>;
+}
+
+======================================================================================
+
+Contenu du fichier : product\updateProduct\updateProductTypeOrmRepository.ts
+
+======================================================================================
+import AppDataSource from '../../../config/db.config';
+import { Product } from '../productEntity';
+import { UpdateProductRepository } from './updateProductRepository';
+import { Repository } from 'typeorm';
+
+export class UpdateProductTypeOrmRepository implements UpdateProductRepository {
+    private productRepository: Repository<Product>;
+
+    constructor() {
+        this.productRepository = AppDataSource.getRepository(Product);
+    }
+
+    async findOneById(productId: number): Promise<Product | null> {
+        return await this.productRepository.findOneBy({ id: productId });
+    }
+
+    async save(product: Product): Promise<void> {
+        await this.productRepository.save(product);
+    }
+}
+
+======================================================================================
+
+Contenu du fichier : product\updateProduct\updateProductUseCase.ts
+
+======================================================================================
+import { UpdateProductRepository } from './updateProductRepository';
+
+type UpdateProductCommand = {
+    id: number;
+    title: string;
+    description: string;
+    price: number;
+};
+
+export class UpdateProductUsecase {
+    private productRepository: UpdateProductRepository;
+
+    constructor(productRepository: UpdateProductRepository) {
+        this.productRepository = productRepository;
+    }
+
+    async execute(command: UpdateProductCommand): Promise<void> {
+        const { id: productId, title, description, price } = command;
+
+        const product = await this.productRepository.findOneById(productId);
+
+        if (!product) {
+            throw new Error('Product not found');
+        }
+
+        product.update(title, description, price);
+
+        try {
+            return await this.productRepository.save(product);
+        } catch (error) {
+            throw new Error('Error updating product');
+        }
+    }
+}
